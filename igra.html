@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<title>City Shooter 2D - Full Version</title>
+<style>
+  body { margin:0; overflow:hidden; background:#87CEEB; font-family:Arial; }
+  canvas { display:block; margin:0 auto; }
+  #nextLevelBtn { display:none; position:absolute; top:50%; left:50%; transform:translate(-50%,-50%); padding:10px 20px; font-size:20px; cursor:pointer; }
+</style>
+</head>
+<body>
+<canvas id="gameCanvas" width="800" height="600"></canvas>
+<button id="nextLevelBtn">Продолжить</button>
+<script>
+const canvas = document.getElementById("gameCanvas");
+const ctx = canvas.getContext("2d");
+const nextBtn = document.getElementById("nextLevelBtn");
+
+let level = 1;
+const keys = {};
+document.addEventListener("keydown", e => keys[e.key]=true);
+document.addEventListener("keyup", e => keys[e.key]=false);
+
+const mouse={x:0,y:0};
+canvas.addEventListener("mousemove", e=>{
+  const rect=canvas.getBoundingClientRect();
+  mouse.x=e.clientX-rect.left;
+  mouse.y=e.clientY-rect.top;
+});
+
+// Игрок и ИИ
+let player = {};
+let enemies = [];
+const buildings = [
+  {x:200,y:150,width:100,height:100},
+  {x:400,y:350,width:150,height:100}
+];
+let bullets=[];
+
+function startLevel(lvl){
+  player={x:100,y:100,size:20,speed:3,weapon:2,hp:100,lastShot:0};
+  enemies=[
+    {x:500,y:200,size:20,speed:1.5+lvl*0.2,weapon:2,hp:50,alert:false,lastShot:0},
+    {x:600,y:400,size:20,speed:1.5+lvl*0.2,weapon:2,hp:50,alert:false,lastShot:0}
+  ];
+  bullets=[];
+  nextBtn.style.display="none";
+}
+startLevel(level);
+
+// Стрельба игрока (только через свободное пространство)
+document.addEventListener("mousedown", shoot);
+function shoot(){
+  const now=Date.now();
+  const angle=Math.atan2(mouse.y-player.y, mouse.x-player.x);
+  // Проверка линии видимости
+  for(let b of buildings){
+    if(lineIntersectsRect(player.x+player.size/2,player.y+player.size/2,mouse.x,mouse.y,b)) return;
+  }
+  if(player.weapon===2 && now-player.lastShot>300){
+    player.lastShot=now;
+    bullets.push({x:player.x+player.size/2,y:player.y+player.size/2,dx:Math.cos(angle)*5,dy:Math.sin(angle)*5,color:"black",owner:"player"});
+  }
+}
+
+// Проверка пересечения прямоугольников
+function rectsIntersect(r1,r2){
+  return !(r2.x>r1.x+r1.width || r2.x+r2.width<r1.x || r2.y>r1.y+r1.height || r2.y+r2.height<r1.y);
+}
+
+// Проверка линии видимости
+function lineIntersectsRect(x1,y1,x2,y2,rect){
+  const left=rect.x,right=rect.x+rect.width,top=rect.y,bottom=rect.y+rect.height;
+  function lineCross(x1,y1,x2,y2,x3,y3,x4,y4){
+    const den=(x1-x2)*(y3-y4)-(y1-y2)*(x3-x4);
+    if(den===0) return false;
+    const t=((x1-x3)*(y3-y4)-(y1-y3)*(x3-x4))/den;
+    const u=((x1-x3)*(y1-y2)-(y1-y3)*(x1-x2))/den;
+    return t>=0 && t<=1 && u>=0 && u<=1;
+  }
+  return lineCross(x1,y1,x2,y2,left,top,right,top) ||
+         lineCross(x1,y1,x2,y2,left,bottom,right,bottom) ||
+         lineCross(x1,y1,x2,y2,left,top,left,bottom) ||
+         lineCross(x1,y1,x2,y2,right,top,right,bottom);
+}
+
+function update(){
+  // Движение игрока
+  if(keys["w"]||keys["ArrowUp"]) player.y-=player.speed;
+  if(keys["s"]||keys["ArrowDown"]) player.y+=player.speed;
+  if(keys["a"]||keys["ArrowLeft"]) player.x-=player.speed;
+  if(keys["d"]||keys["ArrowRight"]) player.x+=player.speed;
+
+  player.x=Math.max(0, Math.min(canvas.width-player.size, player.x));
+  player.y=Math.max(0, Math.min(canvas.height-player.size, player.y));
+
+  // Коллизия с домами
+  for(let b of buildings){
+    if(rectsIntersect({x:player.x,y:player.y,width:player.size,height:player.size},b)){
+      if(keys["w"]||keys["ArrowUp"]) player.y+=player.speed;
+      if(keys["s"]||keys["ArrowDown"]) player.y-=player.speed;
+      if(keys["a"]||keys["ArrowLeft"]) player.x+=player.speed;
+      if(keys["d"]||keys["ArrowRight"]) player.x-=player.speed;
+    }
+  }
+
+  // Обновление пуль
+  bullets.forEach((b,i)=>{
+    b.x+=b.dx;b.y+=b.dy;
+
+    if(b.owner==="player"){
+      enemies.forEach(e=>{
+        if(e.hp>0 && rectsIntersect({x:b.x,y:b.y,width:5,height:5},{x:e.x,y:e.y,width:e.size,height:e.size})){
+          e.hp-=10; e.alert=true; bullets.splice(i,1);
+        }
+      });
+    }
+
+    if(b.x<0||b.x>canvas.width||b.y<0||b.y>canvas.height) bullets.splice(i,1);
+  });
+
+  // ИИ
+  enemies.forEach(e=>{
+    if(e.hp<=0) return;
+
+    // движение по улице
+    if(!e.alert){ e.x+=e.dir?e.speed:-e.speed; if(e.x<0||e.x+e.size>canvas.width) e.dir=!e.dir;
+      for(let b of buildings){ if(rectsIntersect(e,b)) e.dir=!e.dir; }
+    }
+
+    const dx=player.x-e.x, dy=player.y-e.y;
+    const dist=Math.hypot(dx,dy);
+    if(dist<150) e.alert=true;
+
+    if(e.alert){
+      // движение к игроку
+      const moveX = dx/dist*e.speed;
+      const moveY = dy/dist*e.speed;
+      let blocked=false;
+      for(let b of buildings){
+        if(rectsIntersect({x:e.x+moveX,y:e.y+moveY,width:e.size,height:e.size},b)){ blocked=true; break;}
+      }
+      if(!blocked){ e.x+=moveX; e.y+=moveY; }
+
+      // стрельба
+      let canSee=true;
+      for(let b of buildings){
+        if(lineIntersectsRect(e.x+e.size/2,e.y+e.size/2,player.x+player.size/2,player.y+player.size/2,b)){ canSee=false; break; }
+      }
+      if(canSee && Date.now()-e.lastShot>1000){
+        e.lastShot=Date.now();
+        bullets.push({x:e.x+e.size/2,y:e.y+e.size/2,dx:dx/dist*4,dy:dy/dist*4,color:"red",owner:"enemy"});
+      }
+    }
+
+    bullets.forEach((b,i)=>{
+      if(b.owner==="enemy" && rectsIntersect({x:b.x,y:b.y,width:5,height:5},{x:player.x,y:player.y,width:player.size,height:player.size})){
+        player.hp=Math.max(0,player.hp-10); bullets.splice(i,1);
+      }
+    });
+  });
+
+  if(player.hp<=0){ alert("Поражение!"); startLevel(level); }
+  if(enemies.every(e=>e.hp<=0)){ nextBtn.style.display="block"; }
+}
+
+function draw(){
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+
+  // фон улиц и тротуаров
+  ctx.fillStyle="#999"; ctx.fillRect(0,0,canvas.width,canvas.height);
+  ctx.fillStyle="#bbb"; ctx.fillRect(0,0,canvas.width,50); ctx.fillRect(0,550,canvas.width,50);
+  ctx.fillRect(0,0,50,canvas.height); ctx.fillRect(750,0,50,canvas.height);
+
+  // дома
+  ctx.fillStyle="gray";
+  buildings.forEach(b=>ctx.fillRect(b.x,b.y,b.width,b.height));
+
+  // игрок
+  ctx.fillStyle="blue"; ctx.fillRect(player.x,player.y,player.size,player.size);
+  ctx.fillStyle="black"; ctx.fillRect(player.x+5,player.y+5,player.size-10,player.size-10);
+
+  // враги
+  enemies.forEach(e=>{
+    if(e.hp>0){ ctx.fillStyle="red"; ctx.fillRect(e.x,e.y,e.size,e.size);
+      ctx.fillStyle="black"; ctx.fillRect(e.x+5,e.y+5,e.size-10,e.size-10);
+    }
+  });
+
+  // пули
+  bullets.forEach(b=>{ ctx.fillStyle=b.color; ctx.fillRect(b.x,b.y,5,5); });
+
+  // HP игрока
+  ctx.fillStyle="red"; ctx.fillRect(10,10,100,10);
+  ctx.fillStyle="green"; ctx.fillRect(10,10,player.hp,10);
+
+  // HUD уровень
+  ctx.fillStyle="black"; ctx.fillText("Уровень: "+level,700,20);
+}
+
+nextBtn.addEventListener("click", ()=>{
+  level = Math.min(level+1,10);
+  startLevel(level);
+});
+
+function gameLoop(){ update(); draw(); requestAnimationFrame(gameLoop); }
+gameLoop();
+</script>
+</body>
+</html>
+
+
+
+
